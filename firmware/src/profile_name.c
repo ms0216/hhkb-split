@@ -16,6 +16,11 @@
  *   conf の CONFIG_BT_DEVICE_NAME を「<名前>_1」にしてある
  *   （tools/test_firmware.py が一致を見る）。
  *
+ * ⚠️ **名前だけでは実機と同じにならない。**ZMK は全部の登録先で 1 つの
+ *   アドレスを使うので、名前を変えると全部のホストで名前が変わる。
+ *   登録先ごとのアドレスは profile_identity.c と ZMK への差分が受け持つ
+ *   （docs/hardware/decisions/2026-12-13-ble-identity-per-profile.md）。
+ *
  * ponytail: プロファイルの保存は ZMK が 60 秒遅らせる（SETTINGS_SAVE_DEBOUNCE）ので、
  *   切り替え直後に電池を抜くと名前と番号がずれて起動しうる。この事象は
  *   接続・切断のたびにも飛ぶので、次にそれが起きたときに直る。

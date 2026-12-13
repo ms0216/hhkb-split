@@ -506,6 +506,67 @@ def test_the_advertised_name_carries_the_profile_number():
         "番号は 1 始まり（ZMK の枠は 0 始まり）"
 
 
+def test_each_profile_has_its_own_bluetooth_identity():
+    """登録先ごとに別のアドレスで広告する仕掛けが、全部つながっていること。
+
+    ZMK は全部の登録先で 1 つのアドレスを使う。名前の番号（SSKB_n）だけ
+    変えると、切り替えのたびに全部のホストで名前が書き換わる（2026-12-13）。
+    直すには ZMK 本体の ble.c に差分を当てるしかなく、**どこか 1 つ
+    抜けると、何も変わらないまま緑のビルドが出る。**
+
+    1. 左の conf で有効（拡張広告と識別子の数も）
+    2. Kconfig・CMake にモジュール側の検査ファイルがある
+    3. ワークフローが west update の後・ビルドの前に差分を当てる。
+       差分だけ直して CI が回らないことがないよう、paths にも入っている
+    4. 差分が ble.c の「識別子 0 番固定」を全部置き換え、モジュールが
+       リンクで確かめる印を定義している
+    """
+    import yaml
+
+    left = (SHIELD / "hhkb_split_left.conf").read_text()
+    for line in ("CONFIG_HHKB_BLE_PROFILE_IDENTITY=y", "CONFIG_BT_EXT_ADV=y"):
+        assert re.search(rf"^{re.escape(line)}$", left, re.M), line
+    id_max = int(re.search(r"^CONFIG_BT_ID_MAX=(\d+)$", left, re.M).group(1))
+    # ZMK_BLE_PROFILE_COUNT = BT_MAX_PAIRED（分割の左は既定 6）− 右手 1
+    assert id_max >= 5, id_max
+    right = (SHIELD / "hhkb_split_right.conf").read_text()
+    assert "HHKB_BLE_PROFILE_IDENTITY" not in right, "右はホストと話さない"
+
+    assert "config HHKB_BLE_PROFILE_IDENTITY" in (ROOT / "firmware/Kconfig").read_text()
+    cmake = (ROOT / "firmware/CMakeLists.txt").read_text()
+    assert "src/profile_identity.c" in cmake
+    assert "OR CONFIG_HHKB_BLE_PROFILE_IDENTITY" in cmake, "zephyr_library() の条件にも要る"
+    check = _strip_c_comments((ROOT / "firmware/src/profile_identity.c").read_text())
+    assert "extern const int zmk_ble_hhkb_profile_identity_patched;" in check
+    assert "CONFIG_BT_EXT_ADV" in check
+
+    wf = yaml.safe_load((ROOT / ".github/workflows/build.yml").read_text())
+    paths = wf[True]["push"]["paths"]  # yaml は `on:` を True と読む
+    assert "patches/**" in paths
+    steps = [st.get("name", "") for st in wf["jobs"]["build"]["steps"]]
+    apply = steps.index("Apply ZMK patches")
+    assert steps.index("West Update") < apply
+    assert apply < next(i for i, n in enumerate(steps) if n.startswith("West Build"))
+    run = wf["jobs"]["build"]["steps"][apply]["run"]
+    assert "patches/zmk/*.patch" in run and "git -C zmk apply" in run
+    assert "git -C zmk checkout -- ." in run, "キャッシュの zmk/ に前回の差分が残る"
+
+    patch = (ROOT / "patches/zmk/0001-ble-one-identity-per-profile.patch").read_text()
+    assert patch.startswith("diff --git a/app/src/ble.c b/app/src/ble.c")
+    removed = [l for l in patch.splitlines() if l.startswith("-") and not l.startswith("---")]
+    added = [l for l in patch.splitlines() if l.startswith("+") and not l.startswith("+++")]
+    # 公式の ble.c で BT_ID_DEFAULT を使う 9 か所（2026-12-13 の main）のうち、
+    # 有向広告の 1 か所（ZMK 側で無効のまま）と全消去の 1 か所（#else に残す）を除く
+    fixed = [l for l in removed if "BT_ID_DEFAULT" in l]
+    assert len(fixed) >= 6, fixed
+    for l in added:
+        if "bt_conn_lookup_addr_le(" in l:
+            assert "PROFILE_ID(" in l, l
+    assert "+const int zmk_ble_hhkb_profile_identity_patched = 1;" in patch
+    assert "bt_id_create(NULL, NULL)" in patch, "識別子を作る"
+    assert ".id = PROFILE_ID(active_profile)" in patch, "広告を今の登録先の識別子で出す"
+
+
 def test_the_zmk_config_validator_passes():
     """ZMK 設定の静的検査（check_zmk_config.py）が通ること。
 

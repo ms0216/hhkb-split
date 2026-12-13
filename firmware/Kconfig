@@ -67,6 +67,25 @@ config HHKB_PROFILE_NAME
 	  ホストの一覧で番号が見える（PFU 取扱説明書 P3PC-6641-05）。
 	  ホストと話すのは左（セントラル）だけなので、右では積まない。
 
+config HHKB_BLE_PROFILE_IDENTITY
+	bool "登録先 1〜5 ごとに別の Bluetooth アドレスを持つ（実機の使い勝手）"
+	default n
+	depends on ZMK_BLE && (ZMK_SPLIT_ROLE_CENTRAL || !ZMK_SPLIT)
+	help
+	  ZMK は全部の登録先で 1 つのアドレス（BT_ID_DEFAULT）を使う。
+	  ホストからは 1 台に見え、HHKB_PROFILE_NAME の SSKB_n が切り替えの
+	  たびに全部のホストで書き換わる。実機は登録先ごとに別の機器として
+	  並ぶ（「HHKB-Hybrid_n」）。
+
+	  **ZMK 本体の app/src/ble.c に差分を当てて実現する**
+	  （patches/zmk/0001-ble-one-identity-per-profile.patch。.github/workflows/
+	  build.yml が west update の直後に当てる）。登録先 i は識別子 i で
+	  広告・接続・結合する。0 番は BT_ID_DEFAULT のまま（右手との結合と共有）。
+
+	  firmware/src/profile_identity.c が、差分が当たっていないビルドを
+	  リンクで落とす。拡張広告（BT_EXT_ADV）が要る理由もそちらに書いた。
+	  経緯は docs/hardware/decisions/2026-12-13-ble-identity-per-profile.md。
+
 config HHKB_LOW_BATTERY_SOFT_OFF_SAMPLES
 	int "何回続けて下回ったら止まるか"
 	default 2
