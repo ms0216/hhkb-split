@@ -565,6 +565,47 @@ def test_each_profile_has_its_own_bluetooth_identity():
     assert "+const int zmk_ble_hhkb_profile_identity_patched = 1;" in patch
     assert "bt_id_create(NULL, NULL)" in patch, "識別子を作る"
     assert ".id = PROFILE_ID(active_profile)" in patch, "広告を今の登録先の識別子で出す"
+    # 2026-12-13 の最初の版は起動直後に止まった。重い起動処理を main スレッド
+    # （settings_load の中）でやらず、system workqueue に回す
+    assert "+    k_work_submit(&profile_identity_startup_work);" in patch
+    startup = patch.split("static int zmk_ble_complete_startup(void) {", 1)[1]
+    assert "ensure_profile_identities()" not in startup.split("SYS_INIT", 1)[0], \
+        "識別子の作成が settings の commit（main スレッド）に戻っている"
+
+
+def test_a_firmware_that_crashes_on_boot_drops_into_the_bootloader():
+    """起動のたびに落ちるファームから、分解せずに戻れること（boot_guard.c）。
+
+    2026-12-13、起動直後に止まる版を焼き、底板を開けてリセットで戻した。
+
+    1. 左の conf で有効。Kconfig・CMake にある
+    2. 致命的なエラーで止まらず再起動する（k_sys_fatal_error_handler を差し替え）
+    3. 回数の置き場は GPREGRET2。GPREGRET はブートローダーと ZMK の書き込みモードの印
+    4. 書き込みモードへの入り方は &bootloader と同じ（bootmode_set → WARM）
+    5. 試験版（わざと落ちる版）が build.yaml にある
+    """
+    import yaml
+
+    left = (SHIELD / "hhkb_split_left.conf").read_text()
+    assert re.search(r"^CONFIG_HHKB_BOOT_GUARD=y$", left, re.M)
+    assert "config HHKB_BOOT_GUARD" in (ROOT / "firmware/Kconfig").read_text()
+    cmake = (ROOT / "firmware/CMakeLists.txt").read_text()
+    assert "src/boot_guard.c" in cmake and "OR CONFIG_HHKB_BOOT_GUARD" in cmake
+
+    src = _strip_c_comments((ROOT / "firmware/src/boot_guard.c").read_text())
+    assert "void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)" in src
+    handler = src.split("void k_sys_fatal_error_handler", 1)[1].split("\n}\n", 1)[0]
+    assert "sys_reboot(" in handler, "止まったままにしない"
+    assert "NRF_POWER->GPREGRET2" in src
+    assert not re.search(r"GPREGRET\b(?!2)", src), "GPREGRET はブートローダーの印"
+    assert "bootmode_set(BOOT_MODE_TYPE_BOOTLOADER)" in src
+    assert "sys_reboot(SYS_REBOOT_WARM)" in src
+
+    build = yaml.safe_load((ROOT / "build.yaml").read_text())
+    selftest = [e for e in build["include"]
+                if "CONFIG_HHKB_BOOT_GUARD_SELFTEST=y" in (e.get("cmake-args") or "")]
+    assert len(selftest) == 1, selftest
+    assert selftest[0]["shield"].split()[0] == "hhkb_split_left"
 
 
 def test_the_zmk_config_validator_passes():

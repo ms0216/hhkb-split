@@ -46,6 +46,13 @@ include:
     shield: hhkb_split_left hhkb_pod_remote hhkb_enc_gated
     cmake-args: -DCONFIG_HHKB_BOOT_LAYER=y
     artifact-name: hhkb_split_left-podR-encB-win
+  # ---- 安全網（firmware/src/boot_guard.c）の試験版。**起動のたびにわざと落ちる。**
+  # 焼いて数秒〜十数秒で XIAO-SENSE が勝手に出れば、安全網が効いている。
+  # 出たら本来の版を焼き直す。2026-12-13、起動で止まる版を焼いて分解したので足した。
+  - board: xiao_ble//zmk
+    shield: hhkb_split_left hhkb_pod_remote hhkb_enc_gated
+    cmake-args: -DCONFIG_HHKB_BOOT_GUARD_SELFTEST=y
+    artifact-name: hhkb_split_left-guard-selftest
   # ---- 検討用: 右のスティックの立ち上げ用。USB のシリアルにログを出す版（電池では使わない。電流が増える） ----
   - board: xiao_ble//zmk
     shield: hhkb_split_right hhkb_pod_right

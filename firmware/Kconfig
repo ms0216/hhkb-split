@@ -86,6 +86,35 @@ config HHKB_BLE_PROFILE_IDENTITY
 	  リンクで落とす。拡張広告（BT_EXT_ADV）が要る理由もそちらに書いた。
 	  経緯は docs/hardware/decisions/2026-12-13-ble-identity-per-profile.md。
 
+config HHKB_BOOT_GUARD
+	bool "起動のたびに落ちるなら、自分で書き込みモード（XIAO-SENSE）に入る"
+	default n
+	depends on SOC_SERIES_NRF52X && RETENTION_BOOT_MODE && REBOOT
+	help
+	  firmware/src/boot_guard.c。致命的なエラーで止まったままにせず、
+	  回数を数えて再起動する。HHKB_BOOT_GUARD_CRASHES 回続いたら
+	  書き込みモードで起動する。組み上げると XIAO のリセットが押せないので、
+	  起動直後に落ちるファームを焼くと分解するしかなかった（2026-12-13）。
+
+config HHKB_BOOT_GUARD_CRASHES
+	int "何回続けて落ちたら書き込みモードに入るか"
+	default 2
+	range 1 15
+	depends on HHKB_BOOT_GUARD
+
+config HHKB_BOOT_GUARD_HEALTHY_S
+	int "起動から何秒もったら、落ちた回数を 0 に戻すか"
+	default 15
+	depends on HHKB_BOOT_GUARD
+
+config HHKB_BOOT_GUARD_SELFTEST
+	bool "安全網の試験版（起動のたびにわざと落ちる）"
+	default n
+	depends on HHKB_BOOT_GUARD
+	help
+	  build.yaml の「-guard-selftest」だけが y にする。焼いて数秒〜十数秒で
+	  XIAO-SENSE が勝手に出れば、安全網が効いている。
+
 config HHKB_LOW_BATTERY_SOFT_OFF_SAMPLES
 	int "何回続けて下回ったら止まるか"
 	default 2
