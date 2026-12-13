@@ -607,6 +607,19 @@ def test_a_firmware_that_crashes_on_boot_drops_into_the_bootloader():
     assert len(selftest) == 1, selftest
     assert selftest[0]["shield"].split()[0] == "hhkb_split_left"
 
+    # 6. ログ版だけ、スレッドで落ちたら再起動を遅らせてログを流しきる。
+    #    LOG_PANIC を先に呼ぶと後回しのログ処理が止まり、USB へ何も出ない
+    delayed = handler.split("#if CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S > 0", 1)[1].split("#endif", 1)[0]
+    assert "return;" in delayed and "LOG_PANIC" not in delayed
+    assert "k_timer_start(&delayed_reboot_timer" in delayed
+    assert "k_is_in_isr" not in delayed, "障害の例外の中では常に真。xPSR の IPSR で見る"
+    healthy = src.split("static void healthy_work_cb", 1)[1].split("\n}\n", 1)[0]
+    assert "crashed" in healthy, "落ちて再起動待ちのあいだに回数を 0 に戻すと、書き込みモードに辿り着かない"
+    with_delay = [e for e in build["include"]
+                  if "CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S=" in (e.get("cmake-args") or "")]
+    assert with_delay and all(e.get("snippet") == "zmk-usb-logging" for e in with_delay), \
+        "遅らせるのはログを USB で読む版だけ"
+
 
 def test_the_zmk_config_validator_passes():
     """ZMK 設定の静的検査（check_zmk_config.py）が通ること。

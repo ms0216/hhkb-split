@@ -53,14 +53,47 @@ static void set_crashes(uint8_t n) {
     NRF_POWER->GPREGRET2 = n == 0 ? 0 : (GUARD_MAGIC | (n & GUARD_COUNT_MASK));
 }
 
-void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf) {
-    ARG_UNUSED(esf);
+#if CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S > 0
+/*
+ * ログを読むための版だけ。すぐ再起動すると、落ちたときのログ（Zephyr の
+ * 障害ダンプ・BT_ASSERT の行）が USB へ流れる前に消える。
+ * スレッドの中で落ちたなら、そのスレッドだけ止めて（ハンドラから戻ると
+ * kernel/fatal.c が k_thread_abort する）しばらく生かし、ログを流してから再起動する。
+ * 割り込みの中・k_panic は戻れないので、すぐ再起動する。
+ */
+static atomic_t crashed;
 
+static void delayed_reboot(struct k_timer *timer) {
+    ARG_UNUSED(timer);
+    sys_reboot(SYS_REBOOT_COLD);
+}
+
+static K_TIMER_DEFINE(delayed_reboot_timer, delayed_reboot, NULL);
+#endif
+
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf) {
     uint8_t n = crashes_so_far();
     if (n < GUARD_COUNT_MASK) {
         n++;
     }
     set_crashes(n);
+
+#if CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S > 0
+    /*
+     * スレッドで落ちたか: 積まれた xPSR の IPSR（下位 9 ビット）が 0。
+     * k_is_in_isr() は使えない（ここは障害の例外の中なので常に真）
+     */
+    bool in_thread = esf != NULL && (esf->basic.xpsr & 0x1FF) == 0;
+    if (in_thread && reason != K_ERR_KERNEL_PANIC) {
+        atomic_set(&crashed, 1);
+        /* LOG_PANIC は呼ばない。呼ぶと後回しのログ処理が止まり、USB へ流れなくなる */
+        LOG_ERR("致命的なエラー %u（%u 回目）。スレッド %p を止め、%d 秒後に再起動する", reason, n,
+                (void *)k_current_get(), CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S);
+        k_timer_start(&delayed_reboot_timer, K_SECONDS(CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S),
+                      K_NO_WAIT);
+        return;
+    }
+#endif
 
     LOG_PANIC();
     LOG_ERR("致命的なエラー %u（%u 回目）。再起動する", reason, n);
@@ -70,6 +103,11 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf) 
 
 static void healthy_work_cb(struct k_work *work) {
     ARG_UNUSED(work);
+#if CONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S > 0
+    if (atomic_get(&crashed)) {
+        return; /* 落ちたあと再起動を待っている。数を戻すと書き込みモードに辿り着かない */
+    }
+#endif
     if (crashes_so_far() != 0) {
         LOG_INF("起動から %d 秒もった。落ちた回数を 0 に戻す", CONFIG_HHKB_BOOT_GUARD_HEALTHY_S);
     }

@@ -107,6 +107,17 @@ config HHKB_BOOT_GUARD_HEALTHY_S
 	default 15
 	depends on HHKB_BOOT_GUARD
 
+config HHKB_BOOT_GUARD_REBOOT_DELAY_S
+	int "スレッドで落ちたとき、再起動まで何秒待つか（0 = すぐ）"
+	default 0
+	range 0 600
+	depends on HHKB_BOOT_GUARD
+	help
+	  USB のログ版だけが 0 より大きくする。すぐ再起動すると、落ちたときの
+	  ログが USB へ流れる前に消える（2026-12-13、原因の行が 1 つも取れなかった）。
+	  落ちたスレッドだけ止め、この秒数のあいだログを流してから再起動する。
+	  割り込みの中・k_panic で落ちたときは待てないので、すぐ再起動する。
+
 config HHKB_BOOT_GUARD_SELFTEST
 	bool "安全網の試験版（起動のたびにわざと落ちる）"
 	default n

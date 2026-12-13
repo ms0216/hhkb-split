@@ -65,7 +65,9 @@ include:
     shield: hhkb_split_left hhkb_pod_remote hhkb_enc_gated
     snippet: zmk-usb-logging
     # 左にポッドのドライバは無い。見るのはエンコーダの刻み（ZMK の val1 / triggers の行）。溜めは右と同じ
-    cmake-args: -DCONFIG_LOG_PROCESS_THREAD_STARTUP_DELAY_MS=8000 -DCONFIG_LOG_BUFFER_SIZE=32768
+    # 落ちたときは 60 秒ログを流してから再起動する（boot_guard.c。2026-12-13、
+    # すぐ再起動する版では原因の行が 1 行も取れなかった）。スレッド名も出す
+    cmake-args: -DCONFIG_LOG_PROCESS_THREAD_STARTUP_DELAY_MS=8000 -DCONFIG_LOG_BUFFER_SIZE=32768 -DCONFIG_HHKB_BOOT_GUARD_REBOOT_DELAY_S=60 -DCONFIG_THREAD_NAME=y
     artifact-name: hhkb_split_left-podR-encB-log
 
   # ---- ポッド・エンコーダ無しの素の左手を USB のログで見る ----
