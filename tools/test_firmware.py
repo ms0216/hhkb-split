@@ -567,7 +567,15 @@ def test_each_profile_has_its_own_bluetooth_identity():
     assert ".id = PROFILE_ID(active_profile)" in patch, "広告を今の登録先の識別子で出す"
     # 2026-12-13 の最初の版は起動直後に止まった。重い起動処理を main スレッド
     # （settings_load の中）でやらず、system workqueue に回す
-    assert "+    k_work_submit(&profile_identity_startup_work);" in patch
+    assert "+    k_work_reschedule(&profile_identity_startup_work, K_NO_WAIT);" in patch
+    # 2 番目の版は workqueue の上で設定の鍵を待って止まった（デッドロック）。
+    # settings_load は commit の間ずっと鍵を握り、その commit が HCI 命令を出す。
+    # HCI 命令は system workqueue が送る。だから鍵は待たずに覗くだけ（K_NO_WAIT）
+    startup = patch.split("+static void profile_identity_startup(struct k_work *work) {", 1)[1].split("\n+}\n", 1)[0]
+    assert "k_mutex_lock(&settings_lock, K_NO_WAIT)" in startup
+    assert "K_FOREVER" not in startup
+    lock_at = startup.index("settings_lock")
+    assert lock_at < startup.index("ensure_profile_identities()"), "設定の読み込みが終わってから識別子を作る"
     startup = patch.split("static int zmk_ble_complete_startup(void) {", 1)[1]
     assert "ensure_profile_identities()" not in startup.split("SYS_INIT", 1)[0], \
         "識別子の作成が settings の commit（main スレッド）に戻っている"

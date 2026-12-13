@@ -23,6 +23,25 @@
 - 教訓: **起動で止まると戻せない作りのまま、実機で確かめていない変更を焼かせた。**
   戻し方を先に用意してから焼かせる
 
+## ⚠️ 2026-12-13（2 回目）: workqueue へ移した版も起動のたびに落ちた → デッドロック
+
+- 症状: USB の抜き差し音が 2〜3 回 → XIAO-SENSE。**安全網は効いた**（分解せずに戻れた）
+- ログ（`hhkb_split_left-podR-encB-log`。落ちても 60 秒ログを流してから再起動する版）:
+  `Created identity 1..4` → `Profile 2 was bonded under the shared identity` で**止まった**。
+  次に出るはずの `set_profile_address` の `Setting profile addr …` が出ていない
+  → **`bt_unpair()` の中で止まった**（**実測**）
+- 原因（Zephyr v4.1.0+zmk-fixes のソースで確かめた）:
+  - `settings_load()` は**すべての commit のあいだ `settings_lock` を握る**
+    （`subsys/settings/src/settings_store.c` の `settings_load_subtree`）
+  - **HCI 命令は system workqueue が送る**（`hci_core.c` の `bt_tx_irq_raise` → `k_work_submit(&tx_work)`）
+  - `bt_unpair()` は鍵の消去で設定を書く → **workqueue の上で `settings_lock` を待つ**
+  - 鍵を握った main が後ろの commit で HCI 命令を出す（例: 右手を探す走査の開始）と、
+    送るはずの workqueue が鍵待ちで動かない → 互いに待つ
+  - 最初の版（1 回目）も同じかもしれない（main の上で同じ処理をしていた）。**確かめていない**
+- 直したこと: 起動処理の頭で `settings_lock` を**待たずに覗き**（`K_NO_WAIT`）、
+  握られていれば 10ms 後にやり直す。`settings_load()` が返ってから識別子を作る（差分）
+- 教訓: **workqueue の上で鍵を待たない。**Bluetooth の命令もそこを通る
+
 ## 何が起きていたか
 
 利用者の報告（2026-12-13）:「切り替えると PC に表示される ID も変わる。

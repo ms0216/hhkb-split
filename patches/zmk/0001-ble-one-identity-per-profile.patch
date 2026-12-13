@@ -1,5 +1,5 @@
 diff --git a/app/src/ble.c b/app/src/ble.c
-index 51b172b..2c9840f 100644
+index 51b172b..5696a78 100644
 --- a/app/src/ble.c
 +++ b/app/src/ble.c
 @@ -55,13 +55,43 @@ enum advertising_type {
@@ -144,7 +144,7 @@ index 51b172b..2c9840f 100644
          return;
      }
  
-@@ -689,12 +742,103 @@ static void zmk_ble_ready(int err) {
+@@ -689,12 +742,125 @@ static void zmk_ble_ready(int err) {
      update_advertising();
  }
  
@@ -216,20 +216,42 @@ index 51b172b..2c9840f 100644
 +    }
 +}
 +
++#if IS_ENABLED(CONFIG_SETTINGS)
++/* zephyr/subsys/settings/src/settings.c. settings_load() holds it through every commit. */
++extern struct k_mutex settings_lock;
++#endif
++
++static void profile_identity_startup(struct k_work *work);
++static K_WORK_DELAYABLE_DEFINE(profile_identity_startup_work, profile_identity_startup);
++
 +/*
 + * Runs on the system workqueue, not in the settings commit: that commit runs in
 + * the main thread (main() -> settings_load()), whose stack is small, and creating
 + * identities plus starting extended advertising goes deeper than ZMK's own startup.
++ *
++ * It must not block that workqueue on the settings lock either. settings_load()
++ * holds the lock through the later commits, which can issue HCI commands
++ * (e.g. the split central starting to scan), and HCI commands are sent from the
++ * system workqueue (hci_core.c, bt_tx_irq_raise). bt_unpair() and the identity
++ * store both write settings: waiting for the lock here deadlocks the boot
++ * (2026-12-13: the log stopped inside bt_unpair). So poll without blocking until
++ * settings_load() has returned, then start.
 + */
 +static void profile_identity_startup(struct k_work *work) {
 +    ARG_UNUSED(work);
++#if IS_ENABLED(CONFIG_SETTINGS)
++    if (k_mutex_lock(&settings_lock, K_NO_WAIT) != 0) {
++        k_work_reschedule(&profile_identity_startup_work, K_MSEC(10));
++        return;
++    }
++    k_mutex_unlock(&settings_lock);
++#endif
++    LOG_INF("Settings loaded; setting up profile identities");
 +    if (ensure_profile_identities() == 0) {
 +        forget_profiles_bonded_to_shared_identity();
 +    }
 +    zmk_ble_ready(0);
 +}
-+
-+K_WORK_DEFINE(profile_identity_startup_work, profile_identity_startup);
 +
 +#endif /* IS_ENABLED(CONFIG_HHKB_BLE_PROFILE_IDENTITY) */
 +
@@ -248,12 +270,12 @@ index 51b172b..2c9840f 100644
  
      for (int i = 0; i < 8; i++) {
          char setting_name[15];
-@@ -724,7 +868,11 @@ static int zmk_ble_complete_startup(void) {
+@@ -724,7 +890,11 @@ static int zmk_ble_complete_startup(void) {
      bt_conn_auth_cb_register(&zmk_ble_auth_cb_display);
      bt_conn_auth_info_cb_register(&zmk_ble_auth_info_cb_display);
  
 +#if IS_ENABLED(CONFIG_HHKB_BLE_PROFILE_IDENTITY)
-+    k_work_submit(&profile_identity_startup_work);
++    k_work_reschedule(&profile_identity_startup_work, K_NO_WAIT);
 +#else
      zmk_ble_ready(0);
 +#endif
